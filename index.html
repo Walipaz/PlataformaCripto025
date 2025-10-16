@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CryptoView Pro | Ultra Real-Time</title>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-chart-financial@3"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns"></script>
+
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:'Open Sans',sans-serif;}
+body{background:#0e1117;color:#f1f1f1;transition:all .3s;}
+body.light{background:#f5f5f5;color:#121212;}
+header{padding:20px;text-align:center;}
+header h1{color:#4E9EFF;font-size:28px;}
+.hero{text-align:center;padding:30px 20px;}
+.hero h2{font-size:28px;color:#4E9EFF;margin-bottom:10px;}
+.hero p{font-size:16px;color:#ccc;margin-bottom:20px;}
+.controls{display:flex;justify-content:center;gap:10px;margin-bottom:20px;flex-wrap:wrap;}
+.controls select, .controls button{padding:10px 15px;border-radius:8px;border:none;font-weight:bold;cursor:pointer;}
+.controls button{background:#4E9EFF;color:white;}
+.main-chart{width:90%;max-width:1000px;height:450px;margin:0 auto 50px;padding:20px;border-radius:15px;background:#1b1f2b;}
+.light .main-chart{background:#e0e0e0;}
+footer{background:#12151e;color:#888;text-align:center;padding:15px;font-size:14px;}
+.light footer{background:#f0f0f0;color:#121212;}
+@media(max-width:600px){.hero h2{font-size:22px;}.main-chart{height:300px;}}
+</style>
+</head>
+<body>
+
+<header>
+<h1>CryptoView Pro Ultra Real-Time</h1>
+</header>
+
+<section class="hero">
+<h2>Painel Real-Time com Alertas Dinâmicos</h2>
+<p>Candles + EMA + MACD + RSI + alertas piscando em tempo real</p>
+<div class="controls">
+<select id="ativo">
+<option value="BTC">Bitcoin (BTC)</option>
+<option value="ETH">Ethereum (ETH)</option>
+<option value="SOL">Solana (SOL)</option>
+<option value="LTC">Litecoin (LTC)</option>
+<option value="XRP">XRP</option>
+</select>
+<select id="timeframe">
+<option value="1">1 Minuto</option>
+<option value="5">5 Minutos</option>
+<option value="60">1 Hora</option>
+<option value="1440" selected>1 Dia</option>
+</select>
+<button onclick="carregarCandles()">Carregar</button>
+<button onclick="toggleMode()">Light/Dark</button>
+</div>
+</section>
+
+<div class="main-chart">
+<canvas id="mainChart"></canvas>
+</div>
+
+<footer>© 2025 Walisson Paz | WhatsApp: 31993329405</footer>
+
+<script>
+let mainChart;
+const ctx = document.getElementById("mainChart").getContext("2d");
+let candlesData = [];
+let lastUpdate = 0;
+let alertPoints = [];
+
+function toggleMode(){ 
+  document.body.classList.toggle('light'); 
+  if(mainChart) mainChart.update();
+}
+
+function calcEMA(data, period){
+  const k = 2/(period+1);
+  let ema = [];
+  data.forEach((v,i)=> i===0 ? ema.push(v) : ema.push(v*k + ema[i-1]*(1-k)) );
+  return ema;
+}
+
+function calcRSI(data, period=14){
+  let gains=[], losses=[];
+  for(let i=1;i<data.length;i++){
+    const change = data[i]-data[i-1];
+    gains.push(Math.max(0,change));
+    losses.push(Math.max(0,-change));
+  }
+  let rsi=[];
+  for(let i=period;i<gains.length;i++){
+    const avgGain = gains.slice(i-period,i).reduce((a,b)=>a+b,0)/period;
+    const avgLoss = losses.slice(i-period,i).reduce((a,b)=>a+b,0)/period;
+    const rs = avgLoss===0 ? 100 : avgGain/avgLoss;
+    rsi.push(100-(100/(1+rs)));
+  }
+  while(rsi.length<data.length){ rsi.unshift(null); }
+  return rsi;
+}
+
+async function fetchCandles(){
+  const ativo = document.getElementById("ativo").value;
+  const timeframe = parseInt(document.getElementById("timeframe").value);
+  const res = await fetch(`https://www.mercadobitcoin.net/api/${ativo}/trades/`);
+  const trades = await res.json();
+  trades.reverse();
+  
+  let intervalMs = timeframe*60*1000;
+  let candles = [];
+  let start = trades[0].date*1000;
+  while(start<trades[trades.length-1].date*1000){
+    const slice = trades.filter(t=>t.date*1000>=start && t.date*1000<start+intervalMs);
+    if(slice.length>0){
+      const o=parseFloat(slice[0].price);
+      const c=parseFloat(slice[slice.length-1].price);
+      const h=Math.max(...slice.map(t=>parseFloat(t.price)));
+      const l=Math.min(...slice.map(t=>parseFloat(t.price)));
+      candles.push({x:new Date(start),o,h,l,c});
+    }
+    start+=intervalMs;
+  }
+  candlesData = candles;
+}
+
+function updateChart(){
+  if(candlesData.length===0) return;
+  const closes = candlesData.map(c=>c.c);
+  const ema10 = calcEMA(closes,10);
+  const ema50 = calcEMA(closes,50);
+  const rsi = calcRSI(closes);
+
+  // alertas piscando
+  alertPoints = [];
+  candlesData.forEach((c,i)=>{
+    if(i>0){
+      if(ema10[i-1]<ema50[i-1] && ema10[i]>ema50[i]){
+        alertPoints.push({x:c.x,y:c.c,color:'lime',type:'triangle'});
+      }
+      if(ema10[i-1]>ema50[i-1] && ema10[i]<ema50[i]){
+        alertPoints.push({x:c.x,y:c.c,color:'red',type:'triangle'});
+      }
+      if(rsi[i]!=null){
+        if(rsi[i]>70) alertPoints.push({x:c.x,y:c.c,color:'orange',type:'circle'});
+        if(rsi[i]<30) alertPoints.push({x:c.x,y:c.c,color:'aqua',type:'circle'});
+      }
+    }
+  });
+
+  if(mainChart) mainChart.destroy();
+  mainChart = new Chart(ctx,{
+    type:'candlestick',
+    data:{
+      datasets:[
+        {label:'Candles',data:candlesData,borderColor:'#4E9EFF'},
+        {label:'EMA 10',data:ema10.map((v,i)=>({x:candlesData[i].x,y:v})),type:'line',borderColor:'#FFA500',borderWidth:2,pointRadius:0},
+        {label:'EMA 50',data:ema50.map((v,i)=>({x:candlesData[i].x,y:v})),type:'line',borderColor:'#00FFAA',borderWidth:2,pointRadius:0},
+        ...alertPoints.map(ap=>({type:'scatter',data:[{x:ap.x,y:ap.y}],pointStyle:ap.type,backgroundColor:ap.color,radius:7,showLine:false,label:'Alerta'}))
+      ]
+    },
+    options:{
+      responsive:true,
+      plugins:{legend:{labels:{color:document.body.classList.contains('light')?'#121212':'#fff'}}},
+      scales:{
+        x:{type:'time',time:{unit:'minute'},ticks:{color:document.body.classList.contains('light')?'#121212':'#ccc'}},
+        y:{ticks:{color:document.body.classList.contains('light')?'#121212':'#ccc'}}
+      },
+      animation:false
+    }
+  });
+}
+
+async function carregarCandles(){
+  try{
+    await fetchCandles();
+    updateChart();
+  } catch(err){
+    console.error("Erro ao carregar candles:",err);
+    alert("Erro ao carregar candles, veja o console");
+  }
+}
+
+// --- Atualização automática em tempo real ---
+setInterval(carregarCandles,5000);
+
+// Inicializa
+carregarCandles();
+</script>
+
+</body>
+</html>
